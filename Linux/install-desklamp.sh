@@ -428,7 +428,7 @@ PlasmoidItem {
         }
 
         contentItem: ColumnLayout {
-            spacing: Kirigami.Units.largeSpacing
+            spacing: Kirigami.Units.smallSpacing
 
             PlasmaComponents.Label {
                 Layout.fillWidth: true

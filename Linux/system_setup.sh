@@ -284,8 +284,16 @@ apt_and_flatpak() {
 
   # https://keepassxc.org/download/#linux
   # Upstream builds are newer than the Ubuntu archive package.
+  # Ubuntu's keepassxc-full and keepassxc-minimal declare an unversioned
+  # Replaces: keepassxc, so dpkg skips the PPA package's binaries while either
+  # split package is installed. Remove them, then reinstall so the files unpack.
   if [ "$install_desktop" = true ]; then
     sudo add-apt-repository -y ppa:phoerious/keepassxc
+    if dpkg-query -W -f='${Status}' keepassxc-full 2>/dev/null | grep -q 'install ok installed' \
+       || dpkg-query -W -f='${Status}' keepassxc-minimal 2>/dev/null | grep -q 'install ok installed'; then
+      sudo apt remove -y keepassxc-full keepassxc-minimal
+      sudo apt install -y --reinstall keepassxc
+    fi
   fi
 
   sudo apt update
