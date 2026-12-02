@@ -388,6 +388,9 @@ PlasmoidItem {
         Layout.preferredWidth: Kirigami.Units.gridUnit * 22
         Layout.minimumHeight: implicitHeight
         Layout.preferredHeight: implicitHeight
+        // Plasma restores popupHeight from the applet config and will not
+        // shrink to the new content size unless the maximum is clamped too.
+        Layout.maximumHeight: implicitHeight
         collapseMarginsHint: true
 
         header: PlasmaExtras.PlasmoidHeading {
@@ -427,7 +430,18 @@ PlasmoidItem {
             }
         }
 
-        contentItem: ColumnLayout {
+        // A restored popup can be taller than this page. A ColumnLayout used as
+        // the contentItem then shares that extra height between its rows.
+        // Keep the rows packed at the top; Layout.maximumHeight shrinks the window.
+        contentItem: Item {
+            implicitWidth: contentColumn.implicitWidth
+            implicitHeight: contentColumn.implicitHeight
+
+            ColumnLayout {
+            id: contentColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
             spacing: Kirigami.Units.smallSpacing
 
             PlasmaComponents.Label {
@@ -583,6 +597,7 @@ PlasmoidItem {
                         root.sendDebounced("temperature", val);
                     }
                 }
+            }
             }
         }
     }
