@@ -453,7 +453,11 @@ tools() {
     # fusesoc init # Deprecated at some point?
 
     # Install OSS CAD Suite: https://github.com/YosysHQ/oss-cad-suite-build
-    if ! which yosys > /dev/null; then
+    # The suite's programs are wrappers. They find their libraries from the
+    # path used to start them, so they only work as /opt/oss-cad-suite/bin/*.
+    # Symlinks in /usr/local/bin make them look in /usr/local/lib and hide
+    # system commands such as lsusb. The directory is appended to PATH below.
+    if [ ! -x /opt/oss-cad-suite/bin/yosys ]; then
       # Download the right binary!
       # https://stackoverflow.com/a/23909383/3339274
       if uname -m | grep "x86_64" > /dev/null; then
@@ -468,13 +472,48 @@ tools() {
       # https://superuser.com/a/1601085/342885
       pv oss-cad-suite.tgz | sudo tar -xz -C /opt/oss-cad-suite --strip-components=1
       rm oss-cad-suite.tgz
-      # Expose executables system-wide via symlinks
-      sudo ln -sf /opt/oss-cad-suite/bin/* /usr/local/bin/ 2>/dev/null || true
     else
       echo "Skipping OSS Cad Suite install, it already exists!"
     fi
 
-    if ! which nextpnr-himbaechel > /dev/null; then
+    # Append the real suite directory. /usr/bin stays ahead of the suite
+    # copies of lsusb, dot, and openocd. Do not add py3bin: it contains
+    # python3 and pip3 for the suite's private interpreter.
+    sudo tee /etc/profile.d/oss-cad-suite.sh >/dev/null << 'EOF'
+# OSS CAD Suite wrappers only work when started from this directory.
+if [ -d /opt/oss-cad-suite/bin ]; then
+  case ":$PATH:" in
+    *:/opt/oss-cad-suite/bin:*) ;;
+    *) PATH="$PATH:/opt/oss-cad-suite/bin" ;;
+  esac
+  export PATH
+fi
+EOF
+    if ! grep -q '/opt/oss-cad-suite/bin' "$HOME/.bashrc" 2>/dev/null; then
+      printf '\n# OSS CAD Suite. See /etc/profile.d/oss-cad-suite.sh\nif [ -d /opt/oss-cad-suite/bin ]; then\n  case ":$PATH:" in\n    *:/opt/oss-cad-suite/bin:*) ;;\n    *) PATH="$PATH:/opt/oss-cad-suite/bin" ;;\n  esac\n  export PATH\nfi\n' >> "$HOME/.bashrc"
+    fi
+    mkdir -p "$HOME/.config/environment.d"
+    if [ ! -f "$HOME/.config/environment.d/oss-cad-suite.conf" ]; then
+      printf 'PATH="$PATH:/opt/oss-cad-suite/bin"\n' > "$HOME/.config/environment.d/oss-cad-suite.conf"
+    fi
+
+    # PAM gives this PATH to the graphical session. Append only.
+    if ! grep -q '/opt/oss-cad-suite/bin' /etc/environment; then
+      sudo sed -i 's|^PATH="\(.*\)"|PATH="\1:/opt/oss-cad-suite/bin"|' /etc/environment
+    fi
+
+    # sudo ignores the caller PATH. Keep the Ubuntu secure_path and add the
+    # suite at the end. This file does not replace anything in /usr/bin.
+    sudo tee /etc/sudoers.d/oss-cad-suite >/dev/null << 'EOF'
+Defaults	secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:/opt/oss-cad-suite/bin"
+EOF
+    sudo chmod 440 /etc/sudoers.d/oss-cad-suite
+    if ! sudo visudo -cf /etc/sudoers; then
+      echo "sudoers check failed; removing /etc/sudoers.d/oss-cad-suite"
+      sudo rm -f /etc/sudoers.d/oss-cad-suite
+    fi
+
+    if ! [ -x /opt/oss-cad-suite/bin/nextpnr-himbaechel ] && ! which nextpnr-himbaechel > /dev/null; then
       # Nextpnr expects an updated version of Apycula that doesn't come by 
       # default
       pip3 install --upgrade --break-system-packages apycula
