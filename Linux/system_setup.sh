@@ -282,6 +282,12 @@ apt_and_flatpak() {
   # https://linuxsimply.com/bash-scripting-tutorial/array/array-operations/array-append
   [ $install_fpga = true ] && pip_packages=(${pip_packages[@]} ${pip_fpga[@]})
 
+  # https://keepassxc.org/download/#linux
+  # Upstream builds are newer than the Ubuntu archive package.
+  if [ "$install_desktop" = true ]; then
+    sudo add-apt-repository -y ppa:phoerious/keepassxc
+  fi
+
   sudo apt update
   sudo apt full-upgrade -y
   sudo apt install -y $apt_packages
