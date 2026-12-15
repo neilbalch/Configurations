@@ -322,52 +322,43 @@ configure_albert_shortcut() {
   echo "Shortcut registered: [$shortcut] -> 'albert toggle'"
 }
 
-# ------------------------------------------------------------------------------
-# apt and flatpak installs
-# ------------------------------------------------------------------------------
-apt_and_flatpak() {
-  apt_packages="" # Filled in later
-  # https://en.wikibooks.org/wiki/Bash_Shell_Scripting/Conditional_Expressions
-  [ $install_desktop = true ] && apt_packages="${apt_packages} ${apt_desktop} ${apt_teamviewer}"
-  [ $install_utilities = true ] && apt_packages="${apt_packages} ${apt_utilities}"
-  [ $install_programming = true ] && apt_packages="${apt_packages} ${apt_programming} ${apt_sdrpp} ${apt_openhantek}"
-  [ $install_fpga = true ] && apt_packages="${apt_packages} ${apt_fpga}"
-  [ $install_rpi = true ] && apt_packages="${apt_packages} ${apt_rpi}"
-  [ $install_install_deps = true ] && apt_packages="${apt_packages} ${apt_install_deps}"
-  [ $install_superposition = true ] && [ "$(uname -m)" = "x86_64" ] && apt_packages="${apt_packages} ${apt_superposition}"
-  # https://linuxsimply.com/bash-scripting-tutorial/array/array-operations/array-append
-  [ $install_fpga = true ] && pip_packages=(${pip_packages[@]} ${pip_fpga[@]})
+# Steps the menu can run on their own. The flag path calls them in the
+# same order, and under the same conditions, as these blocks did inline.
 
+prepare_keepassxc() {
   # https://keepassxc.org/download/#linux
   # Upstream builds are newer than the Ubuntu archive package.
   # Ubuntu's keepassxc-full and keepassxc-minimal declare an unversioned
   # Replaces: keepassxc, so dpkg skips the PPA package's binaries while either
   # split package is installed. Remove them, then reinstall so the files unpack.
-  if [ "$install_desktop" = true ]; then
     sudo add-apt-repository -y ppa:phoerious/keepassxc
     if dpkg-query -W -f='${Status}' keepassxc-full 2>/dev/null | grep -q 'install ok installed' \
        || dpkg-query -W -f='${Status}' keepassxc-minimal 2>/dev/null | grep -q 'install ok installed'; then
       sudo apt remove -y keepassxc-full keepassxc-minimal
       sudo apt install -y --reinstall keepassxc
     fi
-  fi
+}
 
+apt_full_upgrade() {
   sudo apt update
   sudo apt full-upgrade -y
-  sudo apt install -y $apt_packages
+}
 
-  # Install most-used packages and update all others
-  if [ $install_desktop ]; then
+install_flatpaks() {
     flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-    flatpak install -y $flatpak_desktop
-    
+  flatpak install -y "$@"
+}
+
+setup_github_cli_repo() {
     # https://github.com/cli/cli/blob/trunk/docs/install_linux.md
     (type -p wget >/dev/null || (sudo apt update && sudo apt-get install wget -y)) \
     && sudo mkdir -p -m 755 /etc/apt/keyrings \
     && wget -qO- https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null \
     && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
+}
 
+install_steam() {
     # Install Steam
     if ! command -v steam > /dev/null 2>&1; then
       wget https://cdn.akamai.steamstatic.com/client/installer/steam.deb
@@ -376,18 +367,16 @@ apt_and_flatpak() {
       sudo apt install -y ./steam.deb
       rm steam.deb
     fi
+}
 
-    # Run the installer function
-    install_albert_palette
-    # Run the shortcut configuration
-    configure_albert_shortcut
+install_albert() {
+  # Run the installer function
+  install_albert_palette
+  # Run the shortcut configuration
+  configure_albert_shortcut
+}
 
-    install_openrocket
-
-    if [ "$install_desktop" = true ]; then
-      install_nrsc5_studio
-    fi
-
+configure_firefox_chrome() {
     # Add Firefox's userChrome.css and enable it
     # Determine absolute source path relative to script location
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -436,20 +425,22 @@ apt_and_flatpak() {
         set_user_pref "sidebar.visibility" '"hide-header"'
       fi
     fi
-  fi
+}
 
-  if [ $install_utilities ]; then
-    # Allow incoming SSH traffic
+allow_ufw_ssh() {
     sudo ufw allow ssh
-  fi
+}
 
+install_pipx_packages() {
   # https://stackoverflow.com/a/8880625/3339274
-  for i in "${pip_packages[@]}"; do
+  local i
+  for i in "$@"; do
     # :rolling_eyes: https://stackoverflow.com/a/75722775/3339274
     pipx install "$i"
   done
+}
 
-  if [ "$install_programming" ]; then
+install_rust() {
     # Rustup is not in apt, only in snap 🤮
     # https://rust-lang.github.io/rustup/installation/other.html
     curl --proto '=https' --tlsv1.3 https://sh.rustup.rs -sSf | sh -s -- -y
@@ -464,7 +455,9 @@ apt_and_flatpak() {
         printf '\n# Init Rust environment\nexpxort PATH="$HOME/.cargo/bin:$PATH"\n[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"\n' >> "$HOME/.bashrc"
       fi
     fi
+}
 
+install_vscode() {
     if ! which code > /dev/null; then
       # Install VSCode, per official guidance
       echo "code code/add-microsoft-repo boolean true" | sudo debconf-set-selections
@@ -473,43 +466,28 @@ apt_and_flatpak() {
       sudo apt install -y ./vscode.deb
       rm vscode.deb
     fi
-  fi
 }
 
-# ------------------------------------------------------------------------------
-# Platform-specific installations
-# ------------------------------------------------------------------------------
-platform() {
-  if uname -m | grep "x86_64" > /dev/null; then
-    echo "Installing x86 apps..."
+install_bazelisk() {
     # Install Bazel through Bazelisk, then use `bazelisk ...` instead of `bazel ...`
     # https://bazel.build/versions/6.4.0/install/bazelisk
     # https://github.com/bazelbuild/bazelisk?tab=readme-ov-file#requirements
     go install github.com/bazelbuild/bazelisk@latest
+}
 
+install_wsl_usbipd() {
     # If WSL2, then do the legwork to enable usbipd
     # https://github.com/dorssel/usbipd-win/wiki/WSL-support
-    if uname -a | grep "WSL2" > /dev/null || uname -a | grep "Microsoft" > /dev/null; then
+  if ! { uname -a | grep "WSL2" > /dev/null || uname -a | grep "Microsoft" > /dev/null; }; then
+    echo "Skipping usbipd: this is not WSL."
+    return 0
+  fi
       echo "Installing WSL2 usbipd tools..."
       sudo apt install linux-tools-virtual hwdata
       sudo update-alternatives --install /usr/local/bin/usbip usbip `ls /usr/lib/linux-tools/*/usbip | tail -n1` 20
-    fi
-  elif uname -m | grep "aarch64" > /dev/null; then
-    echo "Installing aarch64 apps..."
-    # Install Bazel through Bazelisk, then use `bazelisk ...` instead of `bazel ...`
-    # https://bazel.build/versions/6.4.0/install/bazelisk
-    # https://github.com/bazelbuild/bazelisk?tab=readme-ov-file#requirements
-    go install github.com/bazelbuild/bazelisk@latest
-  fi
 }
 
-# ------------------------------------------------------------------------------
-# Tools init
-# ------------------------------------------------------------------------------
-tools() {
-  # FPGAs?
-  if [ $install_fpga ]; then
-    echo "Installing OSS FPGA toolchain"
+install_oss_cad_suite() {
     # fusesoc init # Deprecated at some point?
 
     # Install OSS CAD Suite: https://github.com/YosysHQ/oss-cad-suite-build
@@ -572,7 +550,9 @@ EOF
       echo "sudoers check failed; removing /etc/sudoers.d/oss-cad-suite"
       sudo rm -f /etc/sudoers.d/oss-cad-suite
     fi
+}
 
+install_nextpnr_gowin() {
     if ! [ -x /opt/oss-cad-suite/bin/nextpnr-himbaechel ] && ! which nextpnr-himbaechel > /dev/null; then
       # Nextpnr expects an updated version of Apycula that doesn't come by 
       # default
@@ -592,9 +572,12 @@ EOF
     else
       echo "Skipping nextpnr-himbaechel install, it already exists!"
     fi
-  fi
+}
 
-  if [ $install_desktop ] && ! which teamviewer > /dev/null; then
+install_teamviewer() {
+  if which teamviewer > /dev/null; then
+    return 0
+  fi
     # Teamviewer install
     if uname -m | grep "x86_64" > /dev/null; then
       echo "Installing x86 Teamviewer..."
@@ -606,9 +589,12 @@ EOF
 
     sudo dpkg -i teamviewer.deb
     rm teamviewer.deb
-  fi
+}
 
-  if [ $install_programming ] && ! which sdrpp > /dev/null; then
+install_sdrpp() {
+  if which sdrpp > /dev/null; then
+    return 0
+  fi
     # Install SDR++
     # https://github.com/AlexandreRouma/SDRPlusPlus?tab=readme-ov-file#building-on-linux--bsd
     git clone https://github.com/AlexandreRouma/SDRPlusPlus
@@ -619,9 +605,12 @@ EOF
     sudo make install
     cd ../..
     rm -rf SDRPlusPlus
-  fi
+}
 
-  if [ $install_programming ] && ! which OpenHantek > /dev/null; then
+install_openhantek() {
+  if which OpenHantek > /dev/null; then
+    return 0
+  fi
     # Install OpenHantek
     # https://github.com/OpenHantek/OpenHantek6022
     git clone https://github.com/OpenHantek/OpenHantek6022
@@ -632,14 +621,113 @@ EOF
     sudo make install
     cd ../..
     rm -rf OpenHantek6022
-  fi
+}
 
+ensure_ssh_key() {
   # Generate SSH keys
   if [ ! -d ~/.ssh ]; then
     mkdir ~/.ssh
     ssh-keygen -f ~/.ssh/id_rsa -N ""
   fi
 }
+
+add_serial_groups() {
+echo "Adding current user to dialout group"
+sudo usermod -aG dialout,tty $USER
+}
+
+# ------------------------------------------------------------------------------
+# apt and flatpak installs
+# ------------------------------------------------------------------------------
+apt_and_flatpak() {
+  apt_packages="" # Filled in later
+  # https://en.wikibooks.org/wiki/Bash_Shell_Scripting/Conditional_Expressions
+  [ $install_desktop = true ] && apt_packages="${apt_packages} ${apt_desktop} ${apt_teamviewer}"
+  [ $install_utilities = true ] && apt_packages="${apt_packages} ${apt_utilities}"
+  [ $install_programming = true ] && apt_packages="${apt_packages} ${apt_programming} ${apt_sdrpp} ${apt_openhantek}"
+  [ $install_fpga = true ] && apt_packages="${apt_packages} ${apt_fpga}"
+  [ $install_rpi = true ] && apt_packages="${apt_packages} ${apt_rpi}"
+  [ $install_install_deps = true ] && apt_packages="${apt_packages} ${apt_install_deps}"
+  [ $install_superposition = true ] && [ "$(uname -m)" = "x86_64" ] && apt_packages="${apt_packages} ${apt_superposition}"
+  # https://linuxsimply.com/bash-scripting-tutorial/array/array-operations/array-append
+  [ $install_fpga = true ] && pip_packages=(${pip_packages[@]} ${pip_fpga[@]})
+
+  if [ "$install_desktop" = true ]; then
+    prepare_keepassxc
+  fi
+
+  apt_full_upgrade
+  sudo apt install -y $apt_packages
+
+  if [ $install_desktop ]; then
+    install_flatpaks $flatpak_desktop
+    setup_github_cli_repo
+    install_steam
+    install_albert
+    install_openrocket
+
+    if [ "$install_desktop" = true ]; then
+      install_nrsc5_studio
+    fi
+
+    configure_firefox_chrome
+  fi
+
+  if [ $install_utilities ]; then
+    allow_ufw_ssh
+  fi
+
+  install_pipx_packages "${pip_packages[@]}"
+
+  if [ "$install_programming" ]; then
+    install_rust
+    install_vscode
+  fi
+}
+
+# ------------------------------------------------------------------------------
+# Platform-specific installations
+# ------------------------------------------------------------------------------
+platform() {
+  if uname -m | grep "x86_64" > /dev/null; then
+    echo "Installing x86 apps..."
+    install_bazelisk
+
+    if uname -a | grep "WSL2" > /dev/null || uname -a | grep "Microsoft" > /dev/null; then
+      install_wsl_usbipd
+    fi
+  elif uname -m | grep "aarch64" > /dev/null; then
+    echo "Installing aarch64 apps..."
+    install_bazelisk
+  fi
+}
+
+# ------------------------------------------------------------------------------
+# Tools init
+# ------------------------------------------------------------------------------
+tools() {
+  # FPGAs?
+  if [ $install_fpga ]; then
+    echo "Installing OSS FPGA toolchain"
+    install_oss_cad_suite
+    install_nextpnr_gowin
+  fi
+
+  if [ $install_desktop ] && ! which teamviewer > /dev/null; then
+    install_teamviewer
+  fi
+
+  if [ $install_programming ] && ! which sdrpp > /dev/null; then
+    install_sdrpp
+  fi
+
+  if [ $install_programming ] && ! which OpenHantek > /dev/null; then
+    install_openhantek
+  fi
+
+  ensure_ssh_key
+}
+
 
 # ------------------------------------------------------------------------------
 # Apply customizations from @neilbalch/Configurations repo
@@ -776,6 +864,12 @@ bento4() {
 # Parse CLI args
 # ------------------------------------------------------------------------------
 # https://linuxconfig.org/bash-script-flags-usage-with-arguments-examples
+# The menu sources this file for the functions and package lists.
+# Stop before getopts so sourcing does not install anything.
+if [ "${SETUP_SOURCE_ONLY:-}" = 1 ]; then
+  return 0
+fi
+
 while getopts 'Cn:dupfrDbs' OPTION; do
   case "$OPTION" in
     C) clone_repo=false;;
@@ -806,9 +900,9 @@ while getopts 'Cn:dupfrDbs' OPTION; do
 done
 shift "$(($OPTIND -1))"
 
-# Make sure the current user can use serial ports
-echo "Adding current user to dialout group"
-sudo usermod -aG dialout,tty $USER
+# Make sure the current user can use serial ports.
+# newgrp replaces this shell, so it stays on the direct path and out of the function the menu calls.
+add_serial_groups
 newgrp dialout
 
 # Invoke all the things
