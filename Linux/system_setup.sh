@@ -107,6 +107,62 @@ install_openrocket() {
   rm "$installer_name"
 }
 
+# https://github.com/LTCAshraven/nrsc5-studio
+# The release asset is nrsc5-studio_<version>_<arch>.deb. apt installs its
+# shared-library dependencies and the recommended RTL-SDR / SoapySDR packages.
+install_nrsc5_studio() {
+  local deb_arch
+  case "$(uname -m)" in
+    x86_64) deb_arch="amd64" ;;
+    aarch64) deb_arch="arm64" ;;
+    *)
+      echo "NRSC5 Studio has no .deb for $(uname -m)." >&2
+      return 1
+      ;;
+  esac
+
+  local api url
+  api=$(mktemp)
+  curl -fsSL \
+    -H "Accept: application/vnd.github+json" \
+    -H "User-Agent: system-setup" \
+    -o "$api" \
+    https://api.github.com/repos/LTCAshraven/nrsc5-studio/releases/latest
+  url=$(grep -o "https://github.com/LTCAshraven/nrsc5-studio/releases/download/[^\"]*_${deb_arch}\\.deb" "$api" | head -n 1 || true)
+  rm -f "$api"
+
+  if [ -z "$url" ]; then
+    echo "No NRSC5 Studio ${deb_arch} .deb in the latest GitHub release." >&2
+    return 1
+  fi
+
+  local asset deb_version installed
+  asset=$(basename "$url")
+  deb_version=${asset#nrsc5-studio_}
+  deb_version=${deb_version%_${deb_arch}.deb}
+  installed=$(dpkg-query -W -f='${Version}' nrsc5-studio 2>/dev/null || true)
+  if [ -n "$installed" ] && [ -n "$deb_version" ] \
+     && dpkg --compare-versions "$installed" ge "$deb_version"; then
+    echo "NRSC5 Studio ${installed} is already installed."
+    return 0
+  fi
+
+  local tmp
+  tmp=$(mktemp -d)
+  echo "Downloading NRSC5 Studio ${deb_version}"
+  wget -q --show-progress "$url" -O "$tmp/$asset"
+  echo "Installing NRSC5 Studio"
+  sudo apt-get update
+  sudo apt-get install -y "$tmp/$asset"
+  rm -rf "$tmp"
+
+  if ! id -nG "$USER" | grep -qw plugdev; then
+    echo "RTL-SDR access needs the plugdev group:"
+    echo "  sudo usermod -aG plugdev $USER"
+    echo "Log out and back in after that."
+  fi
+}
+
 install_albert_palette() {
   echo "=== Setting up Albert Command Palette ==="
 
@@ -327,6 +383,10 @@ apt_and_flatpak() {
     configure_albert_shortcut
 
     install_openrocket
+
+    if [ "$install_desktop" = true ]; then
+      install_nrsc5_studio
+    fi
 
     # Add Firefox's userChrome.css and enable it
     # Determine absolute source path relative to script location
