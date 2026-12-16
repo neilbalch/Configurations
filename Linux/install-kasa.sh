@@ -152,16 +152,49 @@ PlasmoidItem {
         return "'" + String(value).split("'").join("'\"'\"'") + "'";
     }
 
-    function enqueue(cmd, coalesce) {
+    function enqueue(cmd, coalesce, key) {
         var next = [];
         for (var i = 0; i < root.cmdQueue.length; i++) {
             if (coalesce !== "" && root.cmdQueue[i].coalesce === coalesce)
                 continue;
             next.push(root.cmdQueue[i]);
         }
-        next.push({cmd: cmd, coalesce: coalesce});
+        next.push({cmd: cmd, coalesce: coalesce, key: key || ""});
         root.cmdQueue = next;
         pump();
+    }
+
+    function deviceByKey(key) {
+        for (var i = 0; i < root.devices.length; i++) {
+            if (root.devices[i].key === key)
+                return root.devices[i];
+        }
+        return null;
+    }
+
+    function queueHas(coalesce) {
+        for (var i = 0; i < root.cmdQueue.length; i++) {
+            if (root.cmdQueue[i].coalesce === coalesce)
+                return true;
+        }
+        return false;
+    }
+
+    // Plugs and bulbs toggle from the list. A strip has no single relay, so
+    // each outlet is its own switch and the row still opens the detail page.
+    function canToggle(dev) {
+        if (!dev || dev.auth_required)
+            return false;
+        if (dev.children && dev.children.length > 0)
+            return false;
+        if (dev.on !== true && dev.on !== false)
+            return false;
+        var controls = dev.controls || [];
+        for (var i = 0; i < controls.length; i++) {
+            if (controls[i] === "state")
+                return true;
+        }
+        return false;
     }
 
     function pump() {
@@ -293,18 +326,18 @@ PlasmoidItem {
         var dev = root.selected;
         if (!dev)
             return;
-        enqueue(root.quoteHost(dev) + " set " + feature + " " + value, dev.key + "|" + feature);
+        enqueue(root.quoteHost(dev) + " set " + feature + " " + value, dev.key + "|" + feature, dev.key);
     }
 
     function queueHsv(hue, saturation) {
         var dev = root.selected;
         if (!dev)
             return;
-        enqueue(root.quoteHost(dev) + " set hsv " + hue + " " + saturation, dev.key + "|hsv");
+        enqueue(root.quoteHost(dev) + " set hsv " + hue + " " + saturation, dev.key + "|hsv", dev.key);
     }
 
-    function setFeature(feature, value) {
-        var dev = root.selected;
+    function setDeviceFeature(key, feature, value) {
+        var dev = root.deviceByKey(key);
         if (!dev)
             return;
         var changes = {};
@@ -319,7 +352,13 @@ PlasmoidItem {
         else if (feature === "saturation")
             changes.saturation = value;
         root.patchDevice(dev.key, changes);
-        queueFeature(feature, value);
+        enqueue(root.quoteHost(dev) + " set " + feature + " " + value, dev.key + "|" + feature, dev.key);
+    }
+
+    function setFeature(feature, value) {
+        if (!root.selected)
+            return;
+        root.setDeviceFeature(root.selected.key, feature, value);
     }
 
     function setHsv(hue, saturation) {
@@ -330,8 +369,8 @@ PlasmoidItem {
         queueHsv(hue, saturation);
     }
 
-    function setChild(childId, on) {
-        var dev = root.selected;
+    function setDeviceChild(key, childId, on) {
+        var dev = root.deviceByKey(key);
         if (!dev || !dev.children)
             return;
         var children = [];
@@ -350,7 +389,54 @@ PlasmoidItem {
             children.push(child);
         }
         root.patchDevice(dev.key, {children: children, on: anyOn});
-        enqueue(root.quoteHost(dev) + " --child " + root.shQuote(childId) + " set state " + (on ? "1" : "0"), dev.key + "|child|" + childId);
+        enqueue(root.quoteHost(dev) + " --child " + root.shQuote(childId) + " set state " + (on ? "1" : "0"), dev.key + "|child|" + childId, dev.key);
+    }
+
+    function setChild(childId, on) {
+        if (!root.selected)
+            return;
+        root.setDeviceChild(root.selected.key, childId, on);
+    }
+
+    function applyCommandResult(targetKey, payload) {
+        var target = root.deviceByKey(targetKey);
+        if (!target || !payload)
+            return;
+        var changes = {};
+        var childId = payload.child ? String(payload.child) : "";
+        if (childId !== "" && target.children) {
+            if (root.queueHas(targetKey + "|child|" + childId))
+                return;
+            var children = [];
+            var anyOn = false;
+            for (var i = 0; i < target.children.length; i++) {
+                var child = target.children[i];
+                if (String(child.id) === childId && typeof payload.on === "boolean") {
+                    var copy = {};
+                    for (var field in child)
+                        copy[field] = child[field];
+                    copy.on = payload.on;
+                    child = copy;
+                }
+                if (child.on)
+                    anyOn = true;
+                children.push(child);
+            }
+            changes.children = children;
+            changes.on = anyOn;
+        } else {
+            if (typeof payload.on === "boolean" && !root.queueHas(targetKey + "|state"))
+                changes.on = payload.on;
+            if (typeof payload.brightness === "number" && !root.queueHas(targetKey + "|brightness"))
+                changes.brightness = payload.brightness;
+            if (typeof payload.color_temp === "number" && payload.color_temp > 0 && !root.queueHas(targetKey + "|color_temp"))
+                changes.color_temp = payload.color_temp;
+        }
+        var hasChange = false;
+        for (var change in changes)
+            hasChange = true;
+        if (hasChange)
+            root.patchDevice(targetKey, changes);
     }
 
     function saveAuth() {
@@ -408,35 +494,10 @@ PlasmoidItem {
             } else {
                 root.refreshSelected();
             }
-        } else if (inflight && inflight.coalesce !== "auth" && root.selected) {
-            var changes = {};
-            if (typeof payload.on === "boolean")
-                changes.on = payload.on;
-            if (typeof payload.brightness === "number")
-                changes.brightness = payload.brightness;
-            if (typeof payload.color_temp === "number" && payload.color_temp > 0)
-                changes.color_temp = payload.color_temp;
-            if (payload.child && root.selected.children) {
-                var children = [];
-                var anyOn = false;
-                for (var i = 0; i < root.selected.children.length; i++) {
-                    var child = root.selected.children[i];
-                    if (child.id === payload.child && typeof payload.on === "boolean") {
-                        var copy = {};
-                        for (var field in child)
-                            copy[field] = child[field];
-                        copy.on = payload.on;
-                        child = copy;
-                    }
-                    if (child.on)
-                        anyOn = true;
-                    children.push(child);
-                }
-                changes.children = children;
-                changes.on = anyOn;
-            }
-            if (root.selectedKey !== "")
-                root.patchDevice(root.selectedKey, changes);
+        } else if (inflight && inflight.coalesce !== "auth") {
+            var targetKey = inflight.key ? inflight.key : root.selectedKey;
+            if (targetKey !== "")
+                root.applyCommandResult(targetKey, payload);
         }
         root.busy = false;
         if (wasAuth)
@@ -591,7 +652,7 @@ PlasmoidItem {
                     wrapMode: Text.Wrap
                     opacity: 0.75
                     visible: root.selectedKey === ""
-                    text: "Every Kasa device on this network. Open one to change power, brightness, or color."
+                    text: "Every Kasa device on this network. Toggle power, or open one for details."
                 }
 
                 PlasmaComponents.Label {
@@ -643,6 +704,8 @@ PlasmoidItem {
                         Repeater {
                             model: root.devices
                             delegate: ColumnLayout {
+                                id: deviceDelegate
+                                readonly property var device: modelData
                                 Layout.fillWidth: true
                                 spacing: 0
 
@@ -655,11 +718,15 @@ PlasmoidItem {
                                     Layout.fillWidth: true
                                     implicitHeight: deviceRow.implicitHeight + Kirigami.Units.smallSpacing * 2
 
+                                    HoverHandler {
+                                        id: deviceHover
+                                    }
+
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 3
-                                        color: deviceMouse.containsMouse ? Kirigami.Theme.highlightColor : "transparent"
-                                        opacity: deviceMouse.containsMouse ? 0.15 : 0
+                                        color: Kirigami.Theme.highlightColor
+                                        opacity: deviceHover.hovered ? 0.15 : 0
                                     }
 
                                     RowLayout {
@@ -669,47 +736,130 @@ PlasmoidItem {
                                         anchors.verticalCenter: parent.verticalCenter
                                         spacing: Kirigami.Units.smallSpacing
 
-                                        Kirigami.Icon {
-                                            source: modelData.kind === "bulb" ? Qt.resolvedUrl("../icons/bulb.svg") : "preferences-system-power-management"
-                                            isMask: true
-                                            color: root.statusColor(modelData)
-                                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
-                                        }
-
-                                        ColumnLayout {
+                                        // Name and chevron open the detail page. The switch is
+                                        // outside those mouse areas so it only toggles power.
+                                        Item {
                                             Layout.fillWidth: true
-                                            spacing: 0
+                                            Layout.fillHeight: true
+                                            implicitHeight: nameRow.implicitHeight
 
-                                            PlasmaComponents.Label {
-                                                Layout.fillWidth: true
-                                                elide: Text.ElideRight
-                                                text: root.deviceTitle(modelData)
+                                            RowLayout {
+                                                id: nameRow
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: Kirigami.Units.smallSpacing
+
+                                                Kirigami.Icon {
+                                                    source: deviceDelegate.device.kind === "bulb" ? Qt.resolvedUrl("../icons/bulb.svg") : "preferences-system-power-management"
+                                                    isMask: true
+                                                    color: root.statusColor(deviceDelegate.device)
+                                                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                                                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                                }
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 0
+
+                                                    PlasmaComponents.Label {
+                                                        Layout.fillWidth: true
+                                                        elide: Text.ElideRight
+                                                        text: root.deviceTitle(deviceDelegate.device)
+                                                    }
+
+                                                    PlasmaComponents.Label {
+                                                        Layout.fillWidth: true
+                                                        elide: Text.ElideRight
+                                                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                                        color: root.statusColor(deviceDelegate.device)
+                                                        opacity: deviceDelegate.device.on === true || deviceDelegate.device.auth_required || deviceDelegate.device.error ? 1 : 0.75
+                                                        text: root.deviceSummary(deviceDelegate.device)
+                                                    }
+                                                }
                                             }
 
-                                            PlasmaComponents.Label {
-                                                Layout.fillWidth: true
-                                                elide: Text.ElideRight
-                                                font.pointSize: Kirigami.Theme.smallFont.pointSize
-                                                color: root.statusColor(modelData)
-                                                opacity: modelData.on === true || modelData.auth_required || modelData.error ? 1 : 0.75
-                                                text: root.deviceSummary(modelData)
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: root.selectedKey = deviceDelegate.device.key
                                             }
                                         }
 
-                                        Kirigami.Icon {
-                                            source: "go-next"
-                                            opacity: 0.5
+                                        PlasmaComponents.Switch {
+                                            visible: root.canToggle(deviceDelegate.device)
+                                            checked: deviceDelegate.device.on === true
+                                            onClicked: root.setDeviceFeature(deviceDelegate.device.key, "state", deviceDelegate.device.on === true ? 0 : 1)
+
+                                            PlasmaComponents.ToolTip {
+                                                text: "Power"
+                                            }
+                                        }
+
+                                        Item {
                                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                            Layout.fillHeight: true
+                                            implicitHeight: Kirigami.Units.iconSizes.small
+
+                                            Kirigami.Icon {
+                                                anchors.centerIn: parent
+                                                source: "go-next"
+                                                opacity: 0.5
+                                                width: Kirigami.Units.iconSizes.small
+                                                height: Kirigami.Units.iconSizes.small
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: root.selectedKey = deviceDelegate.device.key
+                                            }
                                         }
                                     }
+                                }
 
-                                    MouseArea {
-                                        id: deviceMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: root.selectedKey = modelData.key
+                                Repeater {
+                                    id: outletRepeater
+                                    readonly property string parentKey: deviceDelegate.device ? deviceDelegate.device.key : ""
+                                    model: (deviceDelegate.device && deviceDelegate.device.children && deviceDelegate.device.children.length > 0) ? deviceDelegate.device.children : []
+                                    delegate: Item {
+                                        Layout.fillWidth: true
+                                        implicitHeight: childRow.implicitHeight + Kirigami.Units.smallSpacing
+
+                                        RowLayout {
+                                            id: childRow
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.leftMargin: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
+                                            spacing: Kirigami.Units.smallSpacing
+
+                                            Item {
+                                                Layout.fillWidth: true
+                                                implicitHeight: childLabel.implicitHeight
+
+                                                PlasmaComponents.Label {
+                                                    id: childLabel
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    elide: Text.ElideRight
+                                                    text: modelData.alias
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: root.selectedKey = outletRepeater.parentKey
+                                                }
+                                            }
+
+                                            PlasmaComponents.Switch {
+                                                checked: modelData.on === true
+                                                onClicked: root.setDeviceChild(outletRepeater.parentKey, modelData.id, modelData.on !== true)
+
+                                                PlasmaComponents.ToolTip {
+                                                    text: "Power"
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1002,7 +1152,7 @@ else
     setsid plasmashell --replace >/dev/null 2>&1 < /dev/null &
 fi
 
-echo "Done. The Kasa widget lists every device found by a UDP scan, then opens one device to change power, brightness, or color."
+echo "Done. The Kasa widget lists every device found by a UDP scan. Each row toggles power, and opening a row changes brightness or color."
 echo "KLAP devices need a TP-Link sign-in, saved to ~/.config/kasa/auth.json."
 echo "Test helper: $HELPER scan"
 echo "Preview: plasmoidviewer -a $PLASMOID_DIR"
