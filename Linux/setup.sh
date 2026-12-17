@@ -228,7 +228,7 @@ print_catalog() {
     emit web "" group 0 Web "" \
       "Browser, file transfer, and download tools."
     emit remote "" group 0 "Remote and chat" "" \
-      "Chat, remote desktop, VPN, and the chat bots."
+      "Chat, remote desktop, VPN, Grok Build, and the chat bots."
     emit office "" group 0 "Office and passwords" "" \
       "Documents, notes, and the password manager."
     emit sky "" group 0 "Maps and sky" "" \
@@ -296,8 +296,18 @@ print_catalog() {
       "PostgreSQL for a Resolve project library, plus a backup script. Uses /mnt/nas-primary/Resolve Project Library."
     emit fusion360 cad script 380 "Fusion 360" install-fusion-360.sh \
       "Run install-fusion-360.sh. It stops when a Fusion prefix is already present."
-    emit chatgpt-grok remote script 390 "ChatGPT and Grok Bot" install-chatgpt-grok-bot.sh \
-      "Install the ChatGPT and Grok Bot .deb packages."
+    emit saturn-pcb cad script 385 "Saturn PCB Toolkit" install-saturn-pcb-toolkit.sh \
+      "Download the Saturn PCB Toolkit MSI and install it with Proton Experimental. Skips the site's request form, and does nothing when the toolkit is already installed."
+    emit chatgpt remote script 390 ChatGPT install-chatgpt.sh \
+      "Download the latest ChatGPT desktop .deb and install it."
+    emit grok-bot remote script 391 "Grok Bot" install-grok-bot.sh \
+      "Download the latest Grok Bot desktop .deb from the bot download page and install it."
+    emit claude-desktop remote script 394 "Claude Desktop" install-claude-desktop.sh \
+      "Add Anthropic's apt repository and install the Claude desktop app. This is not the Claude Code command-line tool."
+    emit grok-build remote script 392 "Grok Build" install-grok-build.sh \
+      "Download the latest Grok Build desktop app from grok.com/product/build and install the Linux .deb."
+    emit grok-build-cli remote script 393 "Grok Build CLI" install-grok-build-cli.sh \
+      "Download the Grok Build command-line installer from grok.com/product/build and run it."
     emit potatoalert games script 400 PotatoAlert potato_alert_installer.sh \
       "Install PotatoAlert under ~/.local/opt."
     emit nanovna-saver electronics script 405 "NanoVNA Saver" nanovna_saver_installer.sh \
@@ -1262,6 +1272,12 @@ def self_test() -> int:
         "apt-teamviewer-libminizip1",
         "nrsc5-studio",
         "nanovna-saver",
+        "chatgpt",
+        "grok-bot",
+        "claude-desktop",
+        "grok-build",
+        "grok-build-cli",
+        "saturn-pcb",
         "sdrpp",
         "superposition",
         "bento4",
@@ -1279,6 +1295,26 @@ def self_test() -> int:
         raise SystemExit("NRSC5 Studio does not call install_nrsc5_studio")
     if catalog.by_id["nanovna-saver"].payload != "nanovna_saver_installer.sh":
         raise SystemExit("NanoVNA Saver does not point at nanovna_saver_installer.sh")
+    chatgpt = catalog.by_id["chatgpt"]
+    if chatgpt.parent != "remote" or chatgpt.payload != "install-chatgpt.sh":
+        raise SystemExit("ChatGPT should be a Remote and chat item that runs install-chatgpt.sh")
+    grok_bot = catalog.by_id["grok-bot"]
+    if grok_bot.parent != "remote" or grok_bot.payload != "install-grok-bot.sh":
+        raise SystemExit("Grok Bot should be a Remote and chat item that runs install-grok-bot.sh")
+    claude_desktop = catalog.by_id["claude-desktop"]
+    if claude_desktop.parent != "remote" or claude_desktop.payload != "install-claude-desktop.sh":
+        raise SystemExit("Claude Desktop should be a Remote and chat item that runs install-claude-desktop.sh")
+    if "chatgpt-grok" in catalog.by_id:
+        raise SystemExit("ChatGPT and Grok Bot should be separate menu items")
+    grok_build = catalog.by_id["grok-build"]
+    if grok_build.parent != "remote" or grok_build.payload != "install-grok-build.sh":
+        raise SystemExit("Grok Build should be a Remote and chat item that runs install-grok-build.sh")
+    grok_cli = catalog.by_id["grok-build-cli"]
+    if grok_cli.parent != "remote" or grok_cli.payload != "install-grok-build-cli.sh":
+        raise SystemExit("Grok Build CLI should be a Remote and chat item that runs install-grok-build-cli.sh")
+    saturn = catalog.by_id["saturn-pcb"]
+    if saturn.parent != "cad" or saturn.payload != "install-saturn-pcb-toolkit.sh":
+        raise SystemExit("Saturn PCB Toolkit should be a CAD item that runs install-saturn-pcb-toolkit.sh")
     for leaf in ("bento4", "superposition"):
         feature = catalog.by_id[leaf]
         if feature.kind == "group" or feature.parent:
