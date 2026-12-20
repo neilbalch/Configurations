@@ -320,6 +320,8 @@ print_catalog() {
       "Install the Kasa KDE widget that lists devices on the LAN."
     emit gdrive-widget files script 330 "Google Drive activity widget" install-gdrive-activity.sh \
       "Panel widget that reads the audit log written by Google Drive sync."
+    emit squirreldisk files script 315 SquirrelDisk install-squirreldisk.sh \
+      "Download the latest SquirrelDisk AppImage and install it under ~/.local/opt."
     emit pdf-signing office script 420 "Okular PDF signing certificate" create-okular-pdf-signing-cert.sh \
       "Create a self-signed PDF signing certificate. Asks for a name and email when it runs."
     emit ufw-ssh system call 120 "Allow SSH in ufw" allow_ufw_ssh \
@@ -1272,6 +1274,7 @@ def self_test() -> int:
         "apt-teamviewer-libminizip1",
         "nrsc5-studio",
         "nanovna-saver",
+        "squirreldisk",
         "chatgpt",
         "grok-bot",
         "claude-desktop",
@@ -1295,6 +1298,9 @@ def self_test() -> int:
         raise SystemExit("NRSC5 Studio does not call install_nrsc5_studio")
     if catalog.by_id["nanovna-saver"].payload != "nanovna_saver_installer.sh":
         raise SystemExit("NanoVNA Saver does not point at nanovna_saver_installer.sh")
+    squirreldisk = catalog.by_id["squirreldisk"]
+    if squirreldisk.parent != "files" or squirreldisk.payload != "install-squirreldisk.sh":
+        raise SystemExit("SquirrelDisk should be a Files and disks item that runs install-squirreldisk.sh")
     chatgpt = catalog.by_id["chatgpt"]
     if chatgpt.parent != "remote" or chatgpt.payload != "install-chatgpt.sh":
         raise SystemExit("ChatGPT should be a Remote and chat item that runs install-chatgpt.sh")
