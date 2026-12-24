@@ -322,6 +322,9 @@ print_catalog() {
       "Panel widget that reads the audit log written by Google Drive sync."
     emit squirreldisk files script 315 SquirrelDisk install-squirreldisk.sh \
       "Download the latest SquirrelDisk AppImage and install it under ~/.local/opt."
+    emit cpu-package-power monitoring script 415 "CPU package power" install-cpu-package-power.sh \
+      "Build the Intel RAPL helper and System Monitor plugin. Adds a CPU Package Power sensor in watts."
+    emit_apt cpu-package-power apt_install_deps "g++ cmake qt6-base-dev libkf6coreaddons-dev libksysguard-dev libsensors-dev ksystemstats"
     emit pdf-signing office script 420 "Okular PDF signing certificate" create-okular-pdf-signing-cert.sh \
       "Create a self-signed PDF signing certificate. Asks for a name and email when it runs."
     emit ufw-ssh system call 120 "Allow SSH in ufw" allow_ufw_ssh \
@@ -1275,6 +1278,7 @@ def self_test() -> int:
         "nrsc5-studio",
         "nanovna-saver",
         "squirreldisk",
+        "cpu-package-power",
         "chatgpt",
         "grok-bot",
         "claude-desktop",
@@ -1301,6 +1305,9 @@ def self_test() -> int:
     squirreldisk = catalog.by_id["squirreldisk"]
     if squirreldisk.parent != "files" or squirreldisk.payload != "install-squirreldisk.sh":
         raise SystemExit("SquirrelDisk should be a Files and disks item that runs install-squirreldisk.sh")
+    cpu_power = catalog.by_id["cpu-package-power"]
+    if cpu_power.parent != "monitoring" or cpu_power.payload != "install-cpu-package-power.sh":
+        raise SystemExit("CPU package power should be a Monitoring item that runs install-cpu-package-power.sh")
     chatgpt = catalog.by_id["chatgpt"]
     if chatgpt.parent != "remote" or chatgpt.payload != "install-chatgpt.sh":
         raise SystemExit("ChatGPT should be a Remote and chat item that runs install-chatgpt.sh")
@@ -1329,6 +1336,8 @@ def self_test() -> int:
             raise SystemExit(f"{leaf} should not open a folder of children")
 
     visible = {feature_id for top in catalog.tops for feature_id, _depth in catalog.rows_for(top)}
+    if any(item.startswith("apt-cpu-package-power-") for item in visible):
+        raise SystemExit("CPU package power build dependencies are menu rows")
     for top in catalog.tops:
         rows = catalog.rows_for(top)
         if catalog.by_id[top].kind == "group" and len(rows) < 2:
@@ -1459,6 +1468,11 @@ def self_test() -> int:
     nano = dry(["nanovna-saver"])
     if "nanovna_saver_installer.sh" not in nano or "python3" not in nano:
         raise SystemExit("NanoVNA Saver dry run did not call its installer with python3")
+    package_power = dry(["cpu-package-power"])
+    if "install-cpu-package-power.sh" not in package_power or "libksysguard-dev" not in package_power or "libsensors-dev" not in package_power:
+        raise SystemExit("CPU package power dry run did not include its build dependencies")
+    if package_power.find("apt_full_upgrade") > package_power.find("install-cpu-package-power.sh"):
+        raise SystemExit("CPU package power upgraded after its installer")
     if nano.find("apt_full_upgrade") > nano.find("nanovna_saver_installer.sh"):
         raise SystemExit("NanoVNA Saver upgraded after its installer")
     electronics = dry(["electronics"])
